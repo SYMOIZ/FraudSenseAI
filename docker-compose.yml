@@ -1,0 +1,52 @@
+version: "3.9"
+
+services:
+  training:
+    build: { context: ., dockerfile: Dockerfile }
+    container_name: fraudsense_training
+    command: python training/train.py
+    environment:
+      - DATA_MODE=${DATA_MODE:-synthetic}
+      - EPOCHS=${EPOCHS:-20}
+      - BATCH_SIZE=${BATCH_SIZE:-256}
+      - RANDOM_SEED=${RANDOM_SEED:-42}
+      - LSTM_UNITS=${LSTM_UNITS:-64}
+    volumes:
+      - ./outputs:/app/outputs
+      - ./data:/app/data
+    restart: "no"
+    profiles: ["training"]
+
+  api:
+    build: { context: ., dockerfile: Dockerfile }
+    container_name: fraudsense_api
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    ports: ["8000:8000"]
+    environment:
+      - RF_MODEL_PATH=outputs/rf_model.pkl
+      - SCALER_SAVE_PATH=outputs/scaler.pkl
+      - META_PATH=outputs/model_meta.json
+    volumes:
+      - ./outputs:/app/outputs
+    restart: unless-stopped
+    depends_on:
+      - training
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  dashboard:
+    build: { context: ., dockerfile: Dockerfile }
+    container_name: fraudsense_dashboard
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    ports: ["8501:8501"]
+    volumes:
+      - ./outputs:/app/outputs
+      - ./data:/app/data
+    restart: unless-stopped
+    environment:
+      - STREAMLIT_SERVER_HEADLESS=true
+      - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
